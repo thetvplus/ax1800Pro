@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+START=99
+STOP=12
+USE_PROCD=1
+start_service() {
+ # Remain available to recover listeners, including manually enabled services.
+ procd_open_instance
+ procd_set_param command /usr/libexec/axctl clock
+ procd_set_param env GOMAXPROCS=1 GOMEMLIMIT=12MiB
+ procd_set_param respawn 60 15 3
+ procd_close_instance
+}

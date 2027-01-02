@@ -1,0 +1,13 @@
+{
+  "admin/network": { "title": "Network", "order": 10 },
+  "admin/services": { "title": "Services", "order": 20 },
+  "admin/status": { "title": "Status", "order": 30 },
+  "admin/system": { "title": "System", "order": 40 },
+  "admin/system/system": { "title": "Device settings", "order": 1 },
+  "admin/system/crontab": {
+    "depends": { "acl": ["luci-mod-system-cron"], "fs": { "/etc/rc.d/S50cron": "executable" } }
+  },
+  "admin/status/overview": { "title": "Device information", "order": 1 },
+  "admin/status/realtime": { "title": "Real-time traffic", "order": 2, "depends": { "acl": ["luci-mod-status-realtime"] } },
+  "admin/network/diagnostics": { "title": "Network diagnostics", "order": 70, "depends": { "acl": ["luci-mod-network-diagnostics"] } }
+}

@@ -1,0 +1,31 @@
+destroy table inet axgate
+table inet axgate {
+ set local4 {
+  type ipv4_addr
+  flags interval
+  elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 }
+ }
+ chain capture {
+  type filter hook prerouting priority mangle; policy accept;
+  iifname != "br-lan" return
+  meta nfproto != ipv4 return
+  meta l4proto { tcp, udp } th dport 53 return
+  meta mark { 0x18a0, 0x18a1 } tcp dport { 80, 443, 8080, 8443, 8888 } return
+  ip daddr @local4 return
+  fib daddr type local return
+  meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:7895 meta mark set 0x1800 counter accept
+ }
+ # If the listener dies or policy routing is lost, do not silently forward public traffic.
+ chain guard {
+  type filter hook forward priority -10; policy accept;
+  iifname != "br-lan" return
+  oifname "wan" meta mark 0x18a0 return
+  meta mark 0x18a1 ct mark 0x18a1 return
+  ip daddr @local4 return
+  counter drop
+ }
+ chain ports {
+  type filter hook input priority -10; policy accept;
+  iifname != "lo" meta mark != 0x1800 meta l4proto { tcp, udp } th dport { 1053, 7895 } drop
+ }
+}

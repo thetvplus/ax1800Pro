@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>本地存储</title>
+<a href="/">返回管理后台</a>
+<script>
+// Keep file authentication and uploads on the separate LAN-only listener.
+const target = new URL('/', location.href);
+target.protocol = 'https:';
+target.port = '8443';
+const lang = new URLSearchParams(location.search).get('lang');
+if (lang === 'zh' || lang === 'en') target.searchParams.set('lang', lang);
+if (lang === 'en' || (lang !== 'zh' && /^en(-|$)/i.test(navigator.language))) {
+ document.documentElement.lang = 'en';
+ document.title = 'Local storage';
+ document.querySelector('a').textContent = 'Back to administration';
+}
+location.replace(target.href);
+</script>
+</html>

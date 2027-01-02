@@ -1,0 +1,67 @@
+# Independent of fw4 reloads and the optional transparent proxy. Empty sets
+# are the safe state, including before netifd obtains its first lease.
+destroy table inet axwired
+table inet axwired {
+ set home {
+  type ifname
+  flags timeout
+ }
+ set login {
+  type ipv4_addr . ether_addr
+  flags timeout
+ }
+ # Short, renewable Wi-Fi grants. No active grant survives a stalled scheduler.
+ set wifi_login {
+  type ipv4_addr . ether_addr
+  flags timeout
+ }
+ set wifi_dev {
+  type iface_index
+  flags timeout
+ }
+ chain portal_dns {
+ }
+ chain wifi_dns {
+ }
+ chain portal {
+  type filter hook prerouting priority -151; policy accept;
+  iifname "br-lan" ip saddr . ether saddr @login tcp dport { 80, 443, 8080, 8443, 8888 } fib daddr oifname "wan" meta mark set 0x18a0
+  iifname "br-lan" ip saddr . ether saddr @wifi_login tcp dport { 80, 443, 8080, 8443, 8888 } fib daddr oif @wifi_dev ct mark set 0x18a1 meta mark set 0x18a1
+ }
+ chain resolver {
+  type nat hook prerouting priority -110; policy accept;
+  iifname "br-lan" ip saddr . ether saddr @login meta l4proto { tcp, udp } th dport 53 jump portal_dns
+  iifname "br-lan" ip saddr . ether saddr @wifi_login meta l4proto { tcp, udp } th dport 53 jump wifi_dns
+ }
+ chain inbound {
+  type filter hook input priority -20; policy accept;
+  iifname != "wan" return
+  iifname @home return
+  ct state { established, related } ct direction reply return
+  udp sport 67 udp dport 68 return
+  udp sport 547 udp dport 546 return
+  icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, packet-too-big, destination-unreachable, time-exceeded, parameter-problem } return
+  counter drop
+ }
+ chain transit {
+  type filter hook forward priority -20; policy accept;
+  # Re-check each outbound packet, including established NAT bindings. Only
+  # this client on this exact interface can reach fw4 with the exception mark.
+  iifname "br-lan" meta oif @wifi_dev ip saddr . ether saddr @wifi_login ct mark 0x18a1 meta mark set 0x18a1 return
+  iifname "br-lan" ct mark 0x18a1 drop
+  meta mark 0x18a1 drop
+  iifname "wan" iifname @home return
+  iifname "wan" ct state { established, related } ct direction reply return
+  iifname "wan" counter drop
+  iifname != "br-lan" return
+  oifname "wan" ip saddr . ether saddr @login meta mark 0x18a0 return
+  meta mark 0x18a0 drop
+  # NAT bindings can outlive the login. Recheck DNS permission on every packet.
+  oifname "wan" ip saddr . ether saddr @login ct mark 0x18a0 meta l4proto { tcp, udp } th dport 53 meta mark set 0x18a0 return
+  ct mark 0x18a0 drop
+  oifname != "wan" return
+  oifname @home return
+  ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } counter reject
+  ip6 daddr { fc00::/7, fe80::/10, ff00::/8 } counter reject
+ }
+}

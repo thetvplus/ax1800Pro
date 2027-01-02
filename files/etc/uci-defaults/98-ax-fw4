@@ -1,0 +1,89 @@
+#!/bin/sh
+# An existing installation keeps /etc/config/firewall. Only align untouched
+# WAN defaults, using the new rules from the read-only image. Boot commits
+# staged UCI changes once, together with the other defaults.
+[ -r /rom/etc/config/firewall ] || exit 0
+[ "$(uci -q get firewall.axdns)" = redirect ] || exit 0
+[ "$(uci -q get network.axmark)" = rule ] || exit 0
+[ "$(uci -q get network.axlocal)" = route ] || exit 0
+
+ucode - <<'UCODE'
+const uci = require('uci'), live = uci.cursor(), rom = uci.cursor('/rom/etc/config');
+const fw = 'firewall';
+function rules(c) {
+	let byname = {};
+	c.foreach(fw, 'rule', function(r) {
+		if (r.name)
+			byname[r.name] = exists(byname, r.name) ? null : r;
+	});
+	return byname;
+}
+
+const current = rules(live), stock = rules(rom);
+function untouched(name, fields) {
+	let r = current[name];
+	if (!r?.['.anonymous'] || !stock[name])
+		return false;
+	let expected = { name, src: 'wan', target: 'ACCEPT', ...fields };
+	for (let k in r)
+		if (substr(k, 0, 1) != '.' && !exists(expected, k))
+			return false;
+	for (let k, v in expected)
+		if (sprintf('%J', r[k]) != sprintf('%J', v))
+			return false;
+	return true;
+}
+
+let changed = false;
+// Only the original, unedited WWAN restriction can receive the scoped
+// portal exception. Never move an existing uplink between zones on upgrade.
+const privateRule = current['AX-WWAN-private'];
+const expected = { name:'AX-WWAN-private', src:'lan', dest:'axpublic', family:'ipv4',
+	proto:'all', target:'REJECT', dest_ip:['10.0.0.0/8','100.64.0.0/10','169.254.0.0/16','172.16.0.0/12','192.168.0.0/16'] };
+if (privateRule?.['.name'] == 'ax_private' && live.get(fw, 'ax_public', 'name') == 'axpublic') {
+	let exact = true;
+	for (let k in privateRule)
+		if (substr(k,0,1) != '.' && !exists(expected,k)) exact = false;
+	for (let k,v in expected)
+		if (sprintf('%J',privateRule[k]) != sprintf('%J',v)) exact = false;
+	if (exact) {
+		assert(live.set(fw, 'ax_private', 'mark', '!0x18a1'));
+		changed = true;
+	}
+}
+const igmp = 'Allow-IGMP';
+if (untouched(igmp, { proto: 'igmp', family: 'ipv4' }) && stock[igmp].dest_ip == '224.0.0.0/4') {
+	assert(live.set(fw, current[igmp]['.name'], 'dest_ip', stock[igmp].dest_ip));
+	changed = true;
+}
+
+// Keep this block together, in place. A disabled, reordered, duplicated
+// or edited rule must not be replaced or have a new exception added to it.
+const input = 'Allow-ICMPv6-Input', forward = 'Allow-ICMPv6-Forward';
+const extra = [ 'Drop-ICMPv6-Ping-Input', 'Allow-ICMPv6-ND', 'Allow-ICMPv6-RA', 'Drop-ICMPv6-Ping-Forward' ];
+const common = { proto: 'icmp', family: 'ipv6', limit: '1000/sec' };
+const types = [ 'echo-request', 'echo-reply', 'destination-unreachable',
+	'packet-too-big', 'time-exceeded', 'bad-header', 'unknown-header-type' ];
+if (untouched(input, { ...common, icmp_type: [ ...types, 'router-solicitation',
+	'neighbour-solicitation', 'router-advertisement', 'neighbour-advertisement' ] }) &&
+    untouched(forward, { ...common, dest: '*', icmp_type: types }) &&
+    current[input]['.index'] + 1 == current[forward]['.index'] &&
+    !length(filter(extra, n => exists(current, n) || !stock[n]))) {
+	for (let name in [input, forward])
+		assert(live.set(fw, current[name]['.name'], 'icmp_type', stock[name].icmp_type));
+	let pos = current[input]['.index'];
+	for (let name in extra) {
+		let id = live.add(fw, 'rule');
+		assert(id);
+		for (let k, v in stock[name])
+			if (substr(k, 0, 1) != '.')
+				assert(live.set(fw, id, k, v));
+		if (name == 'Drop-ICMPv6-Ping-Forward')
+			pos++;
+		assert(live.reorder(fw, id, ++pos));
+	}
+	changed = true;
+}
+if (changed)
+	assert(live.save(fw));
+UCODE

@@ -1,0 +1,38 @@
+#!/bin/sh
+# Skip stale next hops immediately on loss of carrier, even while
+# netifd is still removing the previous lease.
+case "$ACTION:$INTERFACE" in
+ ifdown:wwan|ifup:wwan|ifupdate:wwan)
+  /usr/libexec/axctl wifi-reset || {
+   rm -f /tmp/axgate/wired.json
+   nft -f /usr/share/axgate/wired.nft
+  }
+  ;;
+ ifdown:wan|ifup:wan)
+  /usr/libexec/axctl wired-reset || {
+   rm -f /tmp/axgate/wired.json
+   nft -f /usr/share/axgate/wired.nft
+  }
+  ;;
+ ifupdate:wan)
+  if [ "$IFUPDATE_ADDRESSES" = 1 ] || [ "$IFUPDATE_ROUTES" = 1 ] || [ "$IFUPDATE_DATA" = 1 ]; then
+   /usr/libexec/axctl wired-check
+  fi
+  ;;
+esac
+case "$ACTION:$INTERFACE" in
+ ifup:lan|ifupdate:lan)
+  if [ "$ACTION" = ifup ] || [ "$IFUPDATE_ADDRESSES" = 1 ]; then
+   /usr/libexec/axctl lan
+  fi
+  ;;
+ ifup:wan|ifup:wwan)
+  case "$DEVICE" in
+   wan|phy*-sta*)
+    if [ -w "/proc/sys/net/ipv4/conf/$DEVICE/ignore_routes_with_linkdown" ]; then
+     echo 1 >"/proc/sys/net/ipv4/conf/$DEVICE/ignore_routes_with_linkdown"
+    fi
+    ;;
+  esac
+  ;;
+esac

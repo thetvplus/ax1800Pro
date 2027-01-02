@@ -1,0 +1,100 @@
+{
+  "admin/home": {
+    "title": "Home",
+    "order": 1,
+    "action": {
+      "type": "view",
+      "path": "axgate"
+    },
+    "depends": {
+      "acl": [
+        "luci-mod-network-config"
+      ]
+    }
+  },
+  "admin/services/proxy": {
+    "title": "Transparent proxy and routing",
+    "order": 1,
+    "action": {
+      "type": "view",
+      "path": "axgate"
+    },
+    "depends": {
+      "acl": [
+        "luci-mod-network-config"
+      ]
+    }
+  },
+  "admin/services/hosts": {
+    "title": "Hosts filtering",
+    "order": 2,
+    "action": {
+      "type": "view",
+      "path": "axgate"
+    },
+    "depends": {
+      "acl": [
+        "luci-mod-network-config"
+      ]
+    }
+  },
+  "admin/services/timer": {
+    "title": "Schedules",
+    "order": 3,
+    "action": {
+      "type": "view",
+      "path": "axgate"
+    },
+    "depends": {
+      "acl": [
+        "luci-mod-network-config"
+      ]
+    }
+  },
+  "admin/network/links": {
+    "title": "Connections and interfaces",
+    "order": 1,
+    "action": { "type": "view", "path": "axgate" },
+    "depends": { "acl": ["luci-mod-network-config"] }
+  },
+  "admin/system/settings": {
+    "title": "Access settings",
+    "order": 2,
+    "action": { "type": "view", "path": "axgate" },
+    "depends": { "acl": ["luci-mod-network-config"] }
+  },
+  "admin/system/access": {
+    "action": { "type": "view", "path": "axgate" },
+    "depends": { "acl": ["luci-mod-network-config"] }
+  },
+  "admin/system/drive": {
+    "action": {
+      "type": "view",
+      "path": "axgate"
+    },
+    "depends": {
+      "acl": [
+        "luci-mod-network-config"
+      ]
+    }
+  },
+  "admin/network/axgate": {
+    "action": {
+      "type": "view",
+      "path": "axgate"
+    },
+    "depends": {
+      "acl": [
+        "luci-mod-network-config"
+      ]
+    }
+  },
+  "admin/network/axctl": {
+    "action": {
+      "type": "function",
+      "module": "luci.controller.admin.axgate",
+      "function": "action_axgate",
+      "post": true
+    }
+  }
+}

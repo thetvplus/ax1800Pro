@@ -1,0 +1,173 @@
+--- a/listener/tproxy/udp.go
++++ b/listener/tproxy/udp.go
+@@ -55,0 +56,4 @@
++	// This one listener receives bursts from all LAN clients. Linux doubles
++	// SO_RCVBUF for bookkeeping. Keep the kernel default if tuning fails.
++	_ = c.SetReadBuffer(512 << 10)
++
+--- a/dns/doh.go
++++ b/dns/doh.go
+@@ -13,0 +14 @@
++	"sync/atomic"
+@@ -46,0 +48,3 @@
++// AXExitVersion changes only after a successful switch of the local selector.
++var AXExitVersion atomic.Uint64
++
+@@ -49,0 +54,2 @@
++	viaAX     bool
++	axVersion uint64 // protected by clientMu
+@@ -84,0 +91 @@
++		viaAX:  proxyName == "AX-OUT",
+@@ -143 +150 @@
+-		client, err = doh.resetClient(ctx, err)
++		client, err = doh.resetClient(ctx, err, client)
+@@ -153 +160 @@
+-		_, resErr := doh.resetClient(ctx, err)
++		_, resErr := doh.resetClient(ctx, err, client)
+@@ -284 +291 @@
+-func (doh *dnsOverHTTPS) resetClient(ctx context.Context, resetErr error) (client *http.Client, err error) {
++func (doh *dnsOverHTTPS) resetClient(ctx context.Context, resetErr error, failed *http.Client) (client *http.Client, err error) {
+@@ -287,0 +295,4 @@
++	// An older query may fail after a new exit has already taken over.
++	if doh.viaAX && doh.client != nil && failed != doh.client {
++		return doh.client, nil
++	}
+@@ -332,0 +344,10 @@
++	// Detach the old transport without interrupting queries in progress.
++	if doh.viaAX {
++		if version := AXExitVersion.Load(); doh.axVersion != version {
++			if doh.client != nil {
++				doh.client.CloseIdleConnections()
++				doh.client = nil
++			}
++			doh.axVersion = version
++		}
++	}
+--- a/hub/route/proxies.go
++++ b/hub/route/proxies.go
+@@ -12,0 +13 @@
++	"github.com/metacubex/mihomo/dns"
+@@ -91,0 +93,2 @@
++	group, isSelector := selector.(*outboundgroup.Selector)
++	changed := isSelector && proxy.Name() == "AX-OUT" && group.Now() != req.Name
+@@ -97,0 +101,3 @@
++	if changed {
++		dns.AXExitVersion.Add(1)
++	}
+--- a/dns/enhancer.go
++++ b/dns/enhancer.go
+@@ -5,0 +6,3 @@
++	"strings"
++	"sync"
++	"time"
+@@ -12,0 +16,2 @@
++	AXSharedIP           bool
++	axMappingMu          sync.Mutex
+@@ -105,0 +111,4 @@
++		if h.AXSharedIP {
++			host, until, ok := mapping.GetWithExpire(ip)
++			return host, ok && host != "" && time.Now().Before(until)
++		}
+@@ -113,0 +123,17 @@
++// Two live answers sharing an edge make IP-to-host routing ambiguous.
++// Keep an empty marker in the same bounded LRU until both answers expire.
++// The existing sniffer can then classify each new connection separately.
++func (h *ResolverEnhancer) rememberAnswer(ip netip.Addr, host string, until time.Time) {
++	if h.AXSharedIP {
++		h.axMappingMu.Lock()
++		defer h.axMappingMu.Unlock()
++		if prev, end, ok := h.mapping.GetWithExpire(ip); ok && time.Now().Before(end) && !strings.EqualFold(prev, host) {
++			host = ""
++			if end.After(until) {
++				until = end
++			}
++		}
++	}
++	h.mapping.SetWithExpire(ip, host, until)
++}
++
+@@ -139 +165 @@
+-	if h.mapping != nil && o.mapping != nil {
++	if !h.AXSharedIP && !o.AXSharedIP && h.mapping != nil && o.mapping != nil {
+--- a/dns/middleware.go
++++ b/dns/middleware.go
+@@ -99 +99 @@
+-func withMapping(mapping *lru.LruCache[netip.Addr, string]) middleware {
++func withMapping(mapper *ResolverEnhancer) middleware {
+@@ -141 +141 @@
+-				mapping.SetWithExpire(ip, host, time.Now().Add(time.Second*time.Duration(ttl)))
++				mapper.rememberAnswer(ip, host, time.Now().Add(time.Second*time.Duration(ttl)))
+@@ -247 +247 @@
+-		middlewares = append(middlewares, withMapping(mapper.mapping))
++		middlewares = append(middlewares, withMapping(mapper))
+--- a/hub/executor/executor.go
++++ b/hub/executor/executor.go
+@@ -276,0 +277,2 @@
++	// Only the built-in mainland split enables the sniffer in this firmware.
++	m.AXSharedIP = c.EnhancedMode == C.DNSMapping && tunnel.IsSniffing()
+--- a/tunnel/tunnel.go
++++ b/tunnel/tunnel.go
+@@ -6,0 +7 @@
++	"hash/maphash"
+@@ -455,0 +457 @@
++		axDst := metadata.DstIP.Unmap()
+@@ -479 +481,3 @@
+-				logMetadataErr(metadata, rule, proxy, err)
++				if !axFailure(metadata, proxy, axDst) {
++					logMetadataErr(metadata, rule, proxy, err)
++				}
+@@ -525,0 +530 @@
++	axDst := metadata.DstIP.Unmap()
+@@ -615 +620,3 @@
+-		logMetadataErr(metadata, rule, proxy, err)
++		if !axFailure(metadata, proxy, axDst) {
++			logMetadataErr(metadata, rule, proxy, err)
++		}
+@@ -622 +629,2 @@
+-	remoteConn = statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, true)
++	tracked := statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(peekLen), 0, true)
++	remoteConn = tracked
+@@ -631,0 +640,20 @@
++	// A short port 443 flow with an upload but no reply is weak evidence.
++	// The controller requires independent destinations and a failed HTTPS check.
++	if metadata.DstPort == 443 && tracked.DownloadTotal.Load() == 0 && time.Since(tracked.Start) <= 5*time.Second {
++		if n := tracked.UploadTotal.Load(); n > 0 && n <= 16384 {
++			axFailure(metadata, proxy, axDst)
++		}
++	}
++}
++
++var axSeed = maphash.MakeSeed()
++
++// Keep addresses out of the event stream. Use the original destination
++// before sniffing and DNS remapping. Only count forwarded LAN traffic.
++func axFailure(m *C.Metadata, p C.ProxyAdapter, dest netip.Addr) bool {
++	if m.Type != C.TPROXY || p.Name() != "AX-OUT" || m.SrcPort == 0 ||
++		!m.SrcIP.Is4() || !m.SrcIP.IsPrivate() || !dest.Is4() || !dest.IsGlobalUnicast() || dest.IsPrivate() {
++		return false
++	}
++	log.AXFailure(maphash.Comparable(axSeed, dest))
++	return true
+@@ -746,0 +775,6 @@
++	// One final error per connection. Recovered retries are not failures.
++	defer func() {
++		if err != nil && fe != nil {
++			fe(err)
++		}
++	}()
+@@ -751,3 +784,0 @@
+-			if fe != nil {
+-				fe(err)
+-			}
+--- a/log/log.go
++++ b/log/log.go
+@@ -104,0 +105,9 @@
++
++// Best effort on the internal stream only. Never block forwarding or
++// write a new log line. The opaque ID changes when this process restarts.
++func AXFailure(tag uint64) {
++	select {
++	case logCh <- Event{LogLevel: WARNING, Payload: fmt.Sprintf("AX-OUT miss %016x", tag)}:
++	default:
++	}
++}

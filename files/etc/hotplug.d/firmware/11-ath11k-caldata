@@ -1,0 +1,29 @@
+#!/bin/sh
+# Only the on-board IPQ6018 radio is supported by this image.
+[ "$FIRMWARE" = ath11k/IPQ6018/hw1.0/cal-ahb-c000000.wifi.bin ] || exit 0
+. /lib/functions/caldata.sh
+[ "$(board_name)" = jdcloud,re-ss-01 ] || exit 0
+. /lib/functions/ax-mmc.sh
+
+ax_cal_valid() {
+ [ -f "$1" ] && [ "$(wc -c <"$1")" = 65536 ] || return 1
+ # Reject erased flash and all-zero reads. This is a sanity check, not
+ # a substitute for the radio firmware's board-specific validation.
+ hexdump -v -e '1/4 "%08x\n"' "$1" | awk '
+  $0 != "00000000" {nonzero=1}
+  $0 != "ffffffff" {programmed=1}
+  END {exit !(NR == 16384 && nonzero && programmed)}'
+}
+
+dest="/lib/firmware/$FIRMWARE"
+ax_cal_valid "$dest" && exit 0
+art=$(ax_mmc_part 0:ART) || caldata_die "missing or ambiguous 0:ART"
+umask 077
+tmp=$(mktemp "$dest.XXXXXX") || caldata_die "cannot stage calibration"
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+# BusyBox dd can return success after a short final block.
+if ! caldata_dd "$art" "$tmp" 0x10000 0x1000 || ! ax_cal_valid "$tmp"; then
+ caldata_die "incomplete or blank 0:ART calibration"
+fi
+mv -f "$tmp" "$dest" || caldata_die "cannot publish calibration"

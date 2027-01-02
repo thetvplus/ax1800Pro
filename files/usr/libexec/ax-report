@@ -1,0 +1,92 @@
+#!/bin/sh
+# No network calls, no configuration writes, no keys, SSIDs, addresses or serial numbers.
+export LC_ALL=C
+echo '== Board and kernel =='
+for f in /tmp/sysinfo/board_name /tmp/sysinfo/model /etc/openwrt_version; do
+ [ ! -r "$f" ] || cat "$f"
+done
+[ ! -r /proc/device-tree/compatible ] || tr '\000' '\n' </proc/device-tree/compatible
+uname -rm
+echo '== Memory and runtime =='
+grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree|Slab|SUnreclaim|Cached|Shmem|Dirty|Writeback):' /proc/meminfo
+grep -E '^(oom_kill|pgscan_direct|pswpout|allocstall_[a-z0-9]+) ' /proc/vmstat
+cat /proc/uptime /proc/loadavg
+for f in /sys/class/thermal/thermal_zone*/temp /sys/devices/system/cpu/cpufreq/policy*/scaling_governor \
+ /proc/sys/vm/dirty_background_ratio /proc/sys/vm/dirty_ratio /proc/sys/vm/min_free_kbytes \
+ /proc/sys/net/netfilter/nf_conntrack_count /proc/sys/net/netfilter/nf_conntrack_max; do
+ [ ! -f "$f" ] || printf '%s %s\n' "$f" "$(cat "$f")"
+done
+echo '== Service memory in bytes and cgroup events =='
+for service in axgate axdrive; do
+ group="/sys/fs/cgroup/services/$service/instance1"
+ if [ ! -r "$group/memory.current" ]; then
+  echo "$service inactive or no memory controller"
+  continue
+ fi
+ printf '%s current=%s high=%s max=%s\n' "$service" "$(cat "$group/memory.current")" \
+  "$(cat "$group/memory.high")" "$(cat "$group/memory.max")"
+ cat "$group/memory.events"
+ if [ "$service" = axdrive ]; then
+  if [ -r "$group/io.max" ] && grep -q 'wbps=[0-9]' "$group/io.max"; then
+   echo 'axdrive IO limits and counters'
+   cat "$group/io.max" "$group/io.stat"
+  else
+   echo 'axdrive no block IO limit'
+  fi
+ fi
+done
+echo '== LAN policy and local sockets =='
+printf 'LAN rules=%s local routes=%s\n' \
+ "$(ip -4 rule show 2>/dev/null | grep -c '^10180:.*fwmark 0x1800 iif br-lan lookup 180$')" \
+ "$(ip -4 route show table 180 2>/dev/null | grep -c '^local default dev lo ')"
+for proto in tcp udp; do
+ state=0A
+ [ "$proto" != udp ] || state=07
+ cat "/proc/net/$proto" "/proc/net/${proto}6" 2>/dev/null | awk -v proto="$proto" -v state="$state" '
+  $4 == state && $2 ~ /:041D$/ {dns++}
+  $4 == state && $2 ~ /:1ED7$/ {proxy++}
+  END {printf "%s DNS=%d TProxy=%d\n",proto,dns,proxy}'
+done
+echo '== MMC writes since boot (device totals include partitions) =='
+awk '$3 ~ /^mmcblk[0-9]+(p[0-9]+)?$/ && NF >= 10 && ($3 !~ /p/ || $8 || $10) {
+ printf "%s writes=%s sectors=%s KiB=%.1f\n", $3, $8, $10, $10/2
+}' /proc/diskstats
+echo '== MMC partition labels, start and size in 512-byte sectors =='
+for f in /sys/class/block/mmcblk*p*; do
+ [ -f "$f/size" ] || continue
+ label=$(sed -n 's/^PARTNAME=//p' "$f/uevent")
+ printf '%s %s %s %s\n' "${f##*/}" "$(cat "$f/start")" "$(cat "$f/size")" "$label"
+ if [ "$label" = 0:BOOTCONFIG ] && [ -b "/dev/${f##*/}" ] && command -v hexdump >/dev/null; then
+  # This field alone does not identify the running slot or validate the GPT.
+  record=$(hexdump -v -s 132 -n 20 -e '1/1 "%02x"' "/dev/${f##*/}" 2>/dev/null)
+  case "$record" in
+   726f6f74667300??????????????????00000000) selector=0;;
+   726f6f74667300??????????????????01000000) selector=1;;
+   *) selector=unknown;;
+  esac
+  echo "BOOTCONFIG record 7 rootfs selector=$selector (not a boot confirmation)"
+ fi
+done
+for f in /sys/class/block/mmcblk*/device/life_time /sys/class/block/mmcblk*/device/pre_eol_info; do
+ [ ! -f "$f" ] || printf '%s %s\n' "$f" "$(cat "$f")"
+done
+[ ! -r /proc/mtd ] || cat /proc/mtd
+df -k / /overlay /tmp 2>/dev/null
+echo '== Radio and fault counters =='
+cal=/lib/firmware/ath11k/IPQ6018/hw1.0/cal-ahb-c000000.wifi.bin
+if [ -r "$cal" ]; then
+ printf 'ath11k calibration bytes=%s (RE-SS-01 expected 65536)\n' "$(wc -c <"$cal")"
+fi
+for f in /sys/class/ieee80211/phy*/device/driver; do
+ [ ! -L "$f" ] || readlink "$f"
+done
+if command -v iw >/dev/null 2>&1; then iw dev 2>/dev/null | grep -E '^[[:space:]]+(type |channel )'; fi
+dmesg 2>/dev/null | awk '
+ {line=tolower($0)}
+ line ~ /out of memory|oom-kill|killed process/ {m++}
+ line ~ /oom-kill:constraint=constraint_memcg/ {c++}
+ line ~ /nf_conntrack.*table full/ {n++}
+ line ~ /ath11k|ath10k|qca-wifi/ && line ~ /crash|timeout|timed out|fail|restart|assert|recovery/ {a++}
+ line ~ /mmc|ext4|f2fs|ubi|i.o error/ && line ~ /err|fail|read-only|timeout/ {d++}
+ line ~ /watchdog|soft lockup|hung task/ && line ~ /lockup|stall|timeout|blocked/ {w++}
+ END {printf "Log lines: OOM=%d MemcgOOM=%d ConntrackFull=%d WiFi=%d Storage=%d Stall=%d\n",m,c,n,a,d,w}'

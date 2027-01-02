@@ -1,0 +1,113 @@
+#!/bin/sh
+# Only run once on a clean rootfs. Never transplant a vendor network configuration.
+# A sysupgrade restoring this project's network already has the LAN, policy
+# routes, uplink and DNS settings. Leave the owner's choices and lists intact.
+mkdir -p /etc/axhosts/active /tmp/axdns
+chmod 755 /etc/axhosts /etc/axhosts/active /tmp/axdns
+if [ ! -s /etc/axhosts/active/access ]; then
+ printf '%s\n' '192.168.2.1 tvr.lan' > /etc/axhosts/active/access
+ chmod 644 /etc/axhosts/active/access
+fi
+if [ "$(uci -q get network.axmark)" = rule ] &&
+   [ "$(uci -q get network.axlocal)" = route ] &&
+   [ "$(uci -q get firewall.axdns)" = redirect ]; then
+ rm -f /etc/ax-first
+ exit 0
+fi
+uci -q batch <<'EOF'
+set system.@system[0].hostname='ax1800Pro'
+set system.@system[0].zonename='Asia/Shanghai'
+set system.@system[0].timezone='CST-8'
+set system.@system[0].log_size='128'
+set system.@system[0].conloglevel='5'
+set luci.main.lang='zh_cn'
+set uhttpd.main.redirect_https='1'
+set uhttpd.main.script_timeout='120'
+set network.lan.ipaddr='192.168.2.1/24'
+set network.wwan=interface
+set network.wwan.proto='dhcp'
+set network.wwan.metric='10'
+set network.wwan.ipv6='0'
+set network.axlocal=route
+set network.axlocal.interface='loopback'
+set network.axlocal.type='local'
+set network.axlocal.target='0.0.0.0/0'
+set network.axlocal.table='180'
+set network.axmark=rule
+set network.axmark.in='lan'
+set network.axmark.mark='0x1800'
+set network.axmark.priority='10180'
+set network.axmark.lookup='180'
+set dhcp.lan.ra='disabled'
+set dhcp.lan.dhcpv6='disabled'
+set dhcp.@dnsmasq[0].filter_aaaa='1'
+set dhcp.@dnsmasq[0].cachesize='512'
+set dhcp.@dnsmasq[0].quietdhcp='1'
+set dhcp.@dnsmasq[0].confdir='/tmp/axdns'
+add_list dhcp.@dnsmasq[0].addnhosts='/etc/axhosts/active'
+set firewall.@defaults[0].flow_offloading='0'
+set firewall.@defaults[0].flow_offloading_hw='0'
+set firewall.axdns=redirect
+set firewall.axdns.name='LAN DNS'
+set firewall.axdns.src='lan'
+set firewall.axdns.src_dport='53'
+set firewall.axdns.dest_port='53'
+set firewall.axdns.target='DNAT'
+set firewall.axdns.proto='tcp udp'
+set firewall.axdns.family='ipv4'
+set firewall.ax_public=zone
+set firewall.ax_public.name='axpublic'
+set firewall.ax_public.network='wwan'
+set firewall.ax_public.input='DROP'
+set firewall.ax_public.output='ACCEPT'
+set firewall.ax_public.forward='DROP'
+set firewall.ax_public.masq='1'
+set firewall.ax_public.mtu_fix='1'
+set firewall.ax_renew=rule
+set firewall.ax_renew.name='AX-WWAN-DHCP'
+set firewall.ax_renew.src='axpublic'
+set firewall.ax_renew.family='ipv4'
+set firewall.ax_renew.proto='udp'
+set firewall.ax_renew.src_port='67'
+set firewall.ax_renew.dest_port='68'
+set firewall.ax_renew.target='ACCEPT'
+set firewall.ax_private=rule
+set firewall.ax_private.name='AX-WWAN-private'
+set firewall.ax_private.src='lan'
+set firewall.ax_private.dest='axpublic'
+set firewall.ax_private.family='ipv4'
+set firewall.ax_private.proto='all'
+set firewall.ax_private.mark='!0x18a1'
+add_list firewall.ax_private.dest_ip='10.0.0.0/8'
+add_list firewall.ax_private.dest_ip='100.64.0.0/10'
+add_list firewall.ax_private.dest_ip='169.254.0.0/16'
+add_list firewall.ax_private.dest_ip='172.16.0.0/12'
+add_list firewall.ax_private.dest_ip='192.168.0.0/16'
+set firewall.ax_private.target='REJECT'
+set firewall.ax_out=forwarding
+set firewall.ax_out.src='lan'
+set firewall.ax_out.dest='axpublic'
+EOF
+uci -q delete network.lan.ip6assign
+uci -q delete network.wan6
+if [ "$(board_name)" = jdcloud,re-ss-01 ]; then
+ uci -q set network.wan.auto='1'
+ uci -q set network.wan.metric='5'
+ uci -q set network.wan.ipv6='0'
+fi
+. /lib/functions.sh
+# No inbound IPsec server on a fresh installation. Leave the two stock
+# exceptions available in LuCI for users hosting one behind this router.
+restrict_wan() {
+ local name src dest
+ config_get name "$1" name
+ config_get src "$1" src
+ config_get dest "$1" dest
+ case "$src/$dest/$name" in
+  wan/lan/Allow-IPSec-ESP|wan/lan/Allow-ISAKMP)
+   uci set "firewall.$1.enabled=0" ;;
+ esac
+}
+config_load firewall
+config_foreach restrict_wan rule
+exit 0

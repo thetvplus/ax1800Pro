@@ -1,0 +1,8 @@
+#!/bin/sh
+# BusyBox reports a clock step before the later stratum notification.
+# Leave OpenWrt's own DNSSEC clock marker and the running services alone.
+[ "$ACTION" = step ] || exit 0
+[ -f /tmp/axgate/proxy-wait ] && [ ! -e /var/state/dnsmasqsec ] || exit 0
+read -r up _ </proc/uptime || exit 0
+umask 077
+printf '%s %s\n' "${up%%.*}" "$(date +%s)" >/tmp/axgate/ntp-step

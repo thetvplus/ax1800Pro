@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-en="Sign in to Local storage · tvRoute">登录本地存储 · tvRoute</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f8;color:#182939;font:14px/1.5 Tahoma,"Microsoft YaHei",sans-serif}
+main{margin:clamp(20px,16vh,150px) auto 0;max-width:390px;padding:0 12px}
+form{padding:4px 16px 14px;background:#e8ebef;border:1px solid #8898a8;box-shadow:inset 1px 1px white,inset -1px -1px #b7c1cc}
+h1{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:15px;margin:0 -12px 16px;padding:5px 9px;background:#153f72;color:white}
+label{display:flex;align-items:center;gap:6px;margin-top:10px}
+label:not(:last-of-type){display:grid;grid-template-columns:5.5em minmax(0,1fr)}
+input:not([type=checkbox]),button{font:inherit;border:1px solid #8898a8;border-radius:0;padding:6px 8px;min-width:0}
+input[readonly]{background:#f4f5f7;color:#485868}
+input[type=checkbox]{accent-color:#153f72;margin:0;width:16px;height:16px}
+button{display:block;margin:14px 0 0 auto;background:#153f72;color:white;border-color:#153f72;cursor:pointer;width:7em}
+#language{margin:0;padding:0;width:auto;text-decoration:underline;font-size:13px}
+button:disabled{opacity:.7}p{margin:6px 0 0;color:#49596a;font-size:13px}#error{color:#98221b}#error:empty{display:none}
+@media(max-width:480px){input,button{font-size:16px!important}button{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<form method="post" action="/login">
+<h1><span data-en="tvRoute / Local storage">tvRoute　/　登录本地存储</span><button type="button" id="language">English</button></h1>
+<label><span data-en="Account">账号</span><input name="username" value="disk" autocomplete="username" readonly></label>
+<label><span data-en="Password">访问密码</span><input type="password" name="password" autocomplete="current-password" autofocus required></label>
+<label><input id="remember" type="checkbox"><span data-en="Keep me signed in for 7 days">在此设备保持登录 7 天</span></label>
+<p data-en="Use only on a private device. Sign in again after a password change or file service restart.">仅在私人设备上勾选。改密或重启文件服务后需重新登录。</p>
+<p id="error" role="alert"></p>
+<button type="submit" data-en="Sign in">登录</button>
+</form>
+</main>
+<script>
+'use strict';
+let lang=new URLSearchParams(location.search).get('lang');
+if(lang!=='en'&&lang!=='zh'){
+ try{lang=localStorage.getItem('ax.lang');}catch{}
+ if(lang!=='en'&&lang!=='zh')lang=/^en(-|$)/i.test(navigator.language)?'en':'zh';
+}
+const english=lang==='en',locale=english?'en-US':'zh-CN',tr=(zh,en)=>english?en:zh;
+document.documentElement.lang=locale;
+const language=document.getElementById('language');
+language.textContent=tr('English','简体中文');
+language.onclick=()=>{
+ const next=english?'zh':'en';
+ try{localStorage.setItem('ax.lang',next);}catch{}
+ location.replace('/?lang='+next);
+};
+if(english)for(const node of document.querySelectorAll('[data-en]'))node.textContent=node.dataset.en;
+const form=document.querySelector('form'),button=form.querySelector('[type=submit]'),pass=form.elements.password;
+const error=document.getElementById('error');
+form.onsubmit=async event=>{
+ event.preventDefault();
+ if(button.disabled)return;
+ language.disabled=button.disabled=true;
+ error.textContent='';
+ try{
+  const r=await fetch('/login?lang='+lang,{method:'POST',body:pass.value,redirect:'error',headers:{
+   'X-AX-Drive':'1','X-AX-Remember':document.getElementById('remember').checked?'1':'0'}});
+  if(r.status===204){pass.value='';location.replace('/?lang='+lang);return;}
+  error.textContent=r.status===401?tr('密码不正确，请重试',"Incorrect password. Try again."):r.status===429?tr('请稍等片刻再试',"Please wait and try again."):tr('文件服务暂时不可用',"File service temporarily unavailable");
+ }catch{error.textContent=tr('连接中断，请重试',"Connection lost. Try again.");}
+ language.disabled=button.disabled=false;
+ pass.focus();
+ pass.select();
+};
+</script>
+</body>
+</html>

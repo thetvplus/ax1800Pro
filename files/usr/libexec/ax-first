@@ -1,0 +1,57 @@
+#!/bin/sh
+set -e
+. /lib/functions.sh
+[ "$(board_name)" = jdcloud,re-ss-01 ] || exit 0
+select_ap() {
+ local band
+ config_get band "$1" band
+ if [ "$band" = 5g ]; then radio="$1"; fi
+}
+radio=
+i=0
+while [ "$i" -lt 30 ]; do
+ if config_load wireless; then config_foreach select_ap wifi-device; fi
+ [ -n "$radio" ] && break
+ i=$((i+1))
+ sleep 2
+done
+if [ -z "$radio" ]; then
+ logger -p user.err -t axwifi 'No 5 GHz radio. Use the LAN port for diagnostics.'
+ exit 1
+fi
+ap=default_$radio
+# Do not overwrite a configuration edited by the owner.
+[ "$(uci -q get "wireless.$ap.disabled")" = 1 ] || exit 0
+[ "$(uci -q get "wireless.$ap.ssid")" = OpenWrt ] || exit 0
+read -r ssid key < /etc/ax-first
+[ "${#key}" -ge 12 ] || exit 1
+quiet_radio() {
+ local level
+ config_get level "$1" log_level
+ [ -n "$level" ] || uci -q set "wireless.$1.log_level=4"
+}
+config_foreach quiet_radio wifi-device
+uci -q batch <<EOF
+set wireless.$radio.country='CN'
+set wireless.$radio.channel='auto'
+set wireless.$radio.ax_travel='1'
+set wireless.$radio.acs_exclude_dfs='1'
+add_list wireless.$radio.chanlist='36'
+add_list wireless.$radio.chanlist='40'
+add_list wireless.$radio.chanlist='44'
+add_list wireless.$radio.chanlist='48'
+add_list wireless.$radio.chanlist='149'
+add_list wireless.$radio.chanlist='153'
+add_list wireless.$radio.chanlist='157'
+add_list wireless.$radio.chanlist='161'
+set wireless.$radio.htmode='HE80'
+set wireless.$radio.disabled='0'
+set wireless.$ap.ssid='$ssid'
+set wireless.$ap.encryption='psk2'
+set wireless.$ap.ieee80211w='1'
+set wireless.$ap.key='$key'
+set wireless.$ap.disabled='0'
+commit wireless
+EOF
+rm -f /etc/ax-first
+ubus call network reload

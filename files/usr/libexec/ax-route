@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+# netifd owns table 180 and the LAN-only rule, including network restarts.
+# Only the capture table marks packets. Removing it leaves ordinary LAN
+# forwarding untouched. At S18 the guard must precede S20network.
+case "$1" in
+ boot) ;;
+ up)
+  ip -4 rule show | grep -q '^10180:.*fwmark 0x1800 iif br-lan lookup 180$'
+  ip -4 route show table 180 | grep -q '^local default dev lo '
+  ;;
+ down) exec nft destroy table inet axgate ;;
+ *) exit 2 ;;
+esac
+exec nft -f /usr/share/axgate/lan.nft

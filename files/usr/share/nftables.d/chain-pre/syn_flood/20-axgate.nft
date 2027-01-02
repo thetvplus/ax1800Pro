@@ -1,0 +1,4 @@
+# TProxy and management share br-lan. Keep their budgets separate, then
+# return to input for the normal policy checks. Never accept traffic here.
+iifname "br-lan" meta nfproto ipv4 meta mark 0x1800 limit rate 100/second burst 200 packets counter return
+iifname "br-lan" meta nfproto ipv4 meta mark 0x1800 counter drop

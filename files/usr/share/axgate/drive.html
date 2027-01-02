@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title data-en="Local storage · tvRoute">本地存储 · tvRoute</title>
+<style>
+:root{color-scheme:light dark;--ink:#1b2936;--weak:#475968;--bg:#e7ecef;--surface:white;--line:#aab5bd;--action:#153f72;--danger:#aa3028}
+@media(prefers-color-scheme:dark){:root{--ink:#e3ebf0;--weak:#b7cad5;--bg:#182530;--surface:#263742;--line:#536774;--action:#89c8ff;--danger:#ffafa6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Tahoma,"Microsoft YaHei",sans-serif}
+main{max-width:880px;margin:auto;padding:clamp(12px,3vw,26px)}
+header:first-child{background:#153f72;padding:0 10px;color:white}
+header:first-child>*{color:inherit;padding-block:5px}
+header:nth-child(2){margin:8px 0}
+header,nav,li{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:1.05rem;margin:.18rem 0;flex:auto}
+p,small,span{color:var(--weak);font-size:.9rem}
+button,a{font:inherit;color:var(--action);background:transparent;border:none;padding:.5rem 0;text-decoration:none;cursor:pointer}
+button:disabled{opacity:.45;cursor:wait}
+nav button{border:1px solid var(--line);box-shadow:inset 1px 1px #ffffff40;border-radius:0;padding:.35rem .7rem;background:var(--surface)}
+.primary{color:var(--surface);background:var(--action);font-weight:600}
+#location{display:block;margin:.55rem 0 .2rem;overflow-wrap:anywhere}
+ul{list-style:none;margin:0;padding:0 14px;background:var(--surface);border:1px solid var(--line);border-radius:0}
+li{flex-wrap:nowrap;padding:.18rem 0;border-bottom:1px solid var(--line)}
+li:last-child{border:0}
+li>:first-child{flex:1;text-align:left;overflow-wrap:anywhere;min-width:0}
+#notice{min-height:1.5em;margin:4px 0;overflow-wrap:anywhere}
+progress{width:100%;accent-color:var(--action)}
+ul:empty{display:none}
+@media(max-width:480px){nav{display:grid;grid-template-columns:1fr 1fr}li{gap:6px}li small{font-size:.78rem}}
+.bad,.remove{color:var(--danger)}
+input:not([type=file]),select{font:inherit;min-width:0;padding:.38rem .6rem;border:1px solid var(--line);background:var(--surface);border-radius:0;color:inherit}
+.tools{display:flex;gap:6px;margin-top:.55rem}
+.tools input{flex:1}
+dialog{width:min(92%,420px);padding:1.2rem;border:1px solid var(--line);background:var(--surface);color:inherit;border-radius:0}
+dialog::backdrop{background:#10203070}
+dialog h2{font-size:1.12rem;margin:0 0 .9rem;overflow-wrap:anywhere}
+dialog label{display:grid;gap:6px;margin:.65rem 0}
+dialog nav{justify-content:end}
+dialog input{width:100%}
+#choices{display:grid;max-height:40vh;overflow:auto;margin-bottom:.8rem}
+#choices button{text-align:left;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+#choices button:disabled{opacity:.4;cursor:default}
+#where,#msg{overflow-wrap:anywhere}
+button:focus-visible,a:focus-visible{outline:2px solid var(--action);outline-offset:2px}
+li button:last-child{font-size:1.25rem;padding:.3rem;min-width:38px;line-height:1.2}
+li small{white-space:nowrap;text-align:right}
+li small time{display:block;font-size:.78rem}
+@media(max-width:480px){main{padding:10px}header:first-child>*{padding-block:9px}li button:last-child{min-height:42px}nav button{padding:.62rem .5rem}input,select{font-size:16px!important}li small time{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header><small>tvRoute　/　disk</small><button id="language" style="margin-left:auto">English</button><button id="password" data-en="Change password">修改密码</button><button id="logout" data-en="Sign out">退出</button></header>
+<header><h1 data-en="Local storage">本地存储</h1><span id="space"></span></header>
+
+<nav>
+<button class="primary" id="add" data-en="Upload files">上传文件</button><input type="file" id="file" hidden multiple>
+<button id="addTree" hidden data-en="Upload folder">上传文件夹</button><input type="file" id="tree" hidden webkitdirectory multiple>
+<button id="folder" data-en="New folder">新建目录</button><button id="up" data-en="Up one level">上级目录</button><button id="refresh" data-en="Refresh">刷新</button>
+</nav>
+<div class="tools"><input id="search" type="search" placeholder="搜索当前目录" aria-label="搜索当前目录">
+<select id="sort" aria-label="排序"><option value="name" data-en="By name">按名称</option><option value="date" data-en="Recently modified">最近修改</option><option value="size" data-en="Largest first">大文件优先</option></select></div>
+<strong id="location"></strong>
+<p role="status" id="notice"></p>
+<progress id="progress" max="100" value="0" hidden aria-label="上传进度"></progress>
+<ul id="list"></ul>
+<p><span id="treeTip" hidden data-en="Folder structure is kept. Empty folders and hidden items are skipped.">文件夹保留原层级，跳过空目录和以点开头的项目。</span> <span data-en="Maximum 4 GiB per file. Keep 1 GiB free. Sign out after use on shared devices.">单文件最大 4 GiB，保留 1 GiB 空间。共享设备用完请退出登录。</span></p>
+<dialog id="modal" aria-labelledby="heading">
+<form id="form">
+<h2 id="heading"></h2>
+<div id="fields"></div>
+<p id="where"></p>
+<div id="choices"></div>
+<p id="msg" class="bad" role="alert"></p>
+<nav><button type="button" id="cancel" data-en="Cancel">取消</button><button id="submit" class="primary" data-en="OK">确定</button></nav>
+</form>
+</dialog>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let lang=new URLSearchParams(location.search).get('lang');
+if(lang!=='en'&&lang!=='zh'){
+ try{lang=localStorage.getItem('ax.lang');}catch{}
+ if(lang!=='en'&&lang!=='zh')lang=/^en(-|$)/i.test(navigator.language)?'en':'zh';
+}
+const english=lang==='en',locale=english?'en-US':'zh-CN',tr=(zh,en)=>english?en:zh;
+document.documentElement.lang=locale;
+const language=document.getElementById('language');
+language.textContent=tr('English','简体中文');
+language.onclick=()=>{
+ const next=english?'zh':'en';
+ try{localStorage.setItem('ax.lang',next);}catch{}
+ location.replace('/?lang='+next);
+};
+if(english)for(const node of document.querySelectorAll('[data-en]'))node.textContent=node.dataset.en;
+if(english){
+ $('search').placeholder='Search this folder';
+ $('search').setAttribute('aria-label',$('search').placeholder);
+ $('sort').setAttribute('aria-label','Sort');
+ $('progress').setAttribute('aria-label','Upload progress');
+}
+const dom=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;return el;};
+let cwd=[],busy=false,items=[];
+const valid=s=>s && !/^[.]|[/\\:\x00-\x1f]/.test(s);
+const target=name=>[...cwd,name].join('/');
+const url=(op,path)=>'/'+op+'?lang='+lang+'&path='+encodeURIComponent(path);
+const size=n=>n>=1073741824?(n/1073741824).toFixed(1)+' GiB':n>=1048576?(n/1048576).toFixed(1)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B';
+async function task(work){
+ if(busy)return;
+ busy=true;
+ document.querySelectorAll('button').forEach(b=>b.disabled=true);
+ $('notice').className='';
+ $('notice').textContent=tr('处理中…',"Working…");
+ try{await work();}
+ catch(e){$('notice').className='bad';$('notice').textContent=e.message;}
+ finally{
+  busy=false;
+  $('progress').hidden=true;
+  document.querySelectorAll('button').forEach(b=>b.disabled=false);
+  $('up').disabled=!cwd.length;
+ }
+}
+function checkSession(r){
+ if(r.status===401)location.replace('/?lang='+lang);
+}
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
+async function listing(path){
+ const r=await fetch(url('list',path.join('/')||'.'),{cache:'no-store'});
+ checkSession(r);
+ if(!r.ok)throw Error(await r.text());
+ return r.json();
+}
+async function load(path){
+ const data=await listing(path);
+ if(cwd!==path)$('search').value='';
+ cwd=path;
+ items=data.items;
+ $('space').textContent=tr('可用 ',"Available ")+size(data.free*1048576);
+ $('location').textContent=[tr('根目录',"Root"),...cwd].join(' / ');
+ render();
+}
+function render(){
+ const term=$('search').value.trim().toLowerCase(),sort=$('sort').value;
+ const rows=items.filter(f=>f.name.toLowerCase().includes(term));
+ rows.sort((a,b)=>b.dir-a.dir||(sort==='date'?b.mtime-a.mtime:sort==='size'?b.size-a.size:0)||a.name.localeCompare(b.name,locale,{numeric:true}));
+ $('notice').textContent=rows.length?english&&rows.length===1?'1 item':rows.length+tr(' 项'," items"):term?tr('没有匹配项',"No matches"):tr('这里还没有文件',"This folder is empty");
+ const list=document.createDocumentFragment();
+ for(const f of rows){
+  const item=dom('li','');
+  const open=dom(f.dir?'button':'a',f.name+(f.dir?'/':''));
+  if(f.dir)open.onclick=()=>task(()=>load([...cwd,f.name]));
+  else {
+   open.href=url('file',target(f.name));
+   open.download=f.name;
+   open.onclick=e=>{if(busy)e.preventDefault();};
+  }
+  const info=dom('small',f.dir?tr('目录',"Folder"):size(f.size));
+  info.append(dom('time',new Date(f.mtime*1000).toLocaleDateString(locale)));
+  const more=dom('button','•••');
+  more.setAttribute('aria-label',tr('管理 ',"Manage ")+f.name);
+  more.onclick=()=>{if(!busy)manage(f);};
+  item.append(open,info,more);
+  list.append(item);
+ }
+ $('list').replaceChildren(list);
+}
+$('search').oninput=$('sort').onchange=()=>{if(!busy)render();};
+const modal=$('modal');
+let saving=false,submit,session=0;
+function dialog(title,action,work){
+ session++;
+ $('heading').textContent=title;
+ $('choices').replaceChildren();
+ $('fields').replaceChildren();
+ $('where').textContent=$('msg').textContent='';
+ $('submit').textContent=action;
+ $('submit').hidden=!action;
+ $('submit').disabled=false;
+ submit=work;
+}
+function field(label,type='text',value=''){
+ const l=dom('label',label),i=document.createElement('input');
+ i.type=type;i.value=value;i.required=true;
+ i.autocomplete=type==='password'?(label===tr('当前密码',"Current password")?'current-password':'new-password'):'off';
+ l.append(i);$('fields').append(l);return i;
+}
+function choice(label,fn){
+ const b=dom('button',label);
+ b.type='button';
+ b.onclick=()=>{if(!saving)fn();};
+ $('choices').append(b);
+ return b;
+}
+modal.oncancel=e=>{if(saving)e.preventDefault();};
+$('cancel').onclick=()=>{if(!saving)modal.close();};
+modal.onclose=()=>{session++;$('fields').replaceChildren();submit=null;};
+$('form').onsubmit=async e=>{
+ e.preventDefault();
+ if(saving||!submit||$('submit').disabled)return;
+ saving=true;
+ $('submit').disabled=true;
+ $('msg').textContent='';
+ try{
+  const message=await submit();
+  modal.close();
+  if(message) $('notice').textContent=message;
+  else await task(()=>load(cwd));
+ }catch(err){$('msg').textContent=err.message;}
+ finally{saving=false;$('submit').disabled=false;}
+};
+async function post(endpoint,body){
+ const r=await fetch(endpoint,{method:'POST',body,headers:{'X-AX-Drive':'1'}});
+ checkSession(r);
+ if(!r.ok)throw Error((await r.text()).trim()||tr('操作未完成',"Operation failed"));
+}
+function rename(f){
+ dialog(f?tr('重命名',"Rename"):tr('新建目录',"New folder"),f?tr('保存',"Save"):tr('创建',"Create"),async()=>{
+  if(!valid(name.value)||!name.value.trim())throw Error(tr('请输入有效名称，不能包含路径分隔符或以点开头',"Enter a valid name without path separators or a leading dot"));
+  if(f)await post(url('move',target(f.name))+'&to='+encodeURIComponent(target(name.value)));
+  else await post(url('folder',target(name.value)));
+ });
+ const name=field(tr('名称',"Name"),'text',f?.name||'');
+ if(!modal.open)modal.showModal();
+ name.select();
+}
+function move(f){
+ const src=target(f.name);
+ let dir;
+ dialog(tr('移动「',"Move “")+f.name+tr('」',"”"),tr('移到这里',"Move here"),async()=>{
+  await post(url('move',src)+'&to='+encodeURIComponent([...dir,f.name].join('/')));
+ });
+ async function browse(path){
+  const id=++session;
+  $('submit').disabled=true;
+  $('choices').replaceChildren();
+  $('where').textContent=tr('读取目录…',"Loading folder…");
+  try{
+   const data=await listing(path);
+   if(id!==session)return;
+   dir=path;
+   $('where').textContent=[tr('根目录',"Root"),...path].join(' / ');
+   if(dir.length)choice(tr('‹ 上级目录',"‹ Parent folder"),()=>browse(dir.slice(0,-1)));
+   for(const sub of data.items.filter(i=>i.dir).sort((a,b)=>a.name.localeCompare(b.name,locale))){
+    const next=[...path,sub.name];
+    choice(sub.name+' /',()=>browse(next)).disabled=next.join('/')===src;
+   }
+   $('submit').disabled=dir.join('/')===cwd.join('/') || data.items.some(i=>i.name===f.name);
+   $('msg').textContent=$('submit').disabled?tr('请选择其他目录，同名文件不会被覆盖。',"Choose a different folder. Existing files will be kept."):'';
+  }catch(err){if(id===session)$('msg').textContent=err.message;}
+ }
+ browse(cwd);
+}
+function manage(f){
+ dialog(f.name,'');
+ choice(tr('重命名',"Rename"),()=>rename(f));
+ choice(tr('移动到…',"Move to…"),()=>move(f));
+ choice(tr('删除',"Delete"),()=>{
+  dialog(tr('删除「',"Delete “")+f.name+tr('」？',"”?"),tr('确认删除',"Delete"),async()=>{await post(url('remove',target(f.name)));});
+  $('where').textContent=tr('删除无法撤销。只能删除文件或空目录。',"This cannot be undone. Only files and empty folders can be deleted.");
+  $('cancel').focus();
+ }).className='remove';
+ modal.showModal();
+}
+$('logout').onclick=()=>task(async()=>{
+ await post('/logout?lang='+lang);
+ location.replace('/?lang='+lang);
+});
+$('password').onclick=()=>{
+ dialog(tr('修改访问密码',"Change password"),tr('保存密码',"Save password"),async()=>{
+  if(!pass.value||[...pass.value].length>128)throw Error(tr('请输入 1–128 个字符',"Enter 1–128 characters"));
+  if(pass.value!==repeat.value)throw Error(tr('两次新密码不一致',"New passwords do not match"));
+  await post('/password?lang='+lang,JSON.stringify({current:old.value,password:pass.value}));
+  old.value=pass.value=repeat.value='';
+  $('list').replaceChildren();
+  items=[];
+  location.replace('/?lang='+lang);
+  return tr('密码已更改，请用新密码登录。',"Password changed. Sign in again with the new password.");
+ });
+ const old=field(tr('当前密码',"Current password"),'password'),pass=field(tr('新密码',"New password"),'password'),repeat=field(tr('确认新密码',"Confirm new password"),'password');
+ $('where').textContent=tr('1–128 个字符，可用纯数字。建议使用较长的密码。',"Use 1–128 characters. Numbers alone are fine. A longer password is recommended.");
+ modal.showModal();
+};
+$('up').onclick=()=>task(()=>load(cwd.slice(0,-1)));
+$('refresh').onclick=()=>task(()=>load(cwd));
+$('folder').onclick=()=>rename();
+$('add').onclick=()=>$('file').click();
+$('addTree').hidden=$('treeTip').hidden=!('webkitdirectory' in $('tree'));
+$('addTree').onclick=()=>$('tree').click();
+function planUpload(files,tree,base,existing){
+ const dirs=new Set(),paths=new Set(),counts=new Map(),jobs=[];
+ const encoder=new TextEncoder(),bytes=s=>encoder.encode(s).length;
+ let skipped=0,total=0;
+ function add(parent,path){
+  const count=(counts.get(parent)||0)+1;
+  if(count>1000)throw Error(tr('每个目录最多 1,000 项，请拆分后上传',"Limit of 1,000 items per folder. Split up the upload."));
+  counts.set(parent,count);
+  if(!parent&&existing.has(path))throw Error(tr('已有同名项目「',"An item named “")+path+tr('」，请先改名',"” already exists. Rename it first."));
+ }
+ for(const file of files){
+  const path=tree?file.webkitRelativePath:file.name,parts=path.split('/');
+  if((tree?parts.length<2:parts.length!==1)||parts.at(-1)!==file.name||
+     parts.some(p=>!p||p==='.'||p==='..'||/[:\\\x00-\x1f\x7f-\x9f]/.test(p)))throw Error(tr('上传路径无效',"Invalid upload path"));
+  if(tree&&parts.some(p=>p.startsWith('.'))){skipped++;continue;}
+  if(base.length+parts.length>13||bytes([...base,path].join('/'))>1024||parts.some(p=>!valid(p)||bytes(p)>220))
+   throw Error(tr('名称不可用或路径过长「',"Invalid name or path too long for “")+path+tr('」',"”"));
+  if(file.size>4294967296)throw Error(tr('单文件上限 4 GiB「',"4 GiB per file limit exceeded by “")+path+tr('」',"”"));
+  let parent='';
+  for(const part of parts.slice(0,-1)){
+   const dir=parent?parent+'/'+part:part;
+   if(paths.has(dir))throw Error(tr('文件与目录重名',"A file and a folder have the same name"));
+   if(!dirs.has(dir)){add(parent,dir);dirs.add(dir);}
+   parent=dir;
+  }
+  if(paths.has(path)||dirs.has(path))throw Error(tr('重复路径「',"Duplicate path “")+path+tr('」',"”"));
+  add(parent,path);paths.add(path);
+  jobs.push({file,path});total+=file.size;
+ }
+ if(!jobs.length)throw Error(tr('没有可上传的文件，空目录和以点开头的项目会被跳过',"No files to upload. Empty folders and hidden items are skipped."));
+ if(existing.size+counts.get('')>1000)throw Error(tr('当前目录剩余位置不足，每个目录最多 1,000 项',"Too many items. Each folder can hold up to 1,000 items."));
+ return {dirs,jobs,skipped,total};
+}
+function upload(f,path,label){
+ const bar=$('progress');
+ bar.hidden=false;
+ bar.value=0;
+ $('notice').textContent=label;
+ return new Promise((resolve,reject)=>{
+  const x=new XMLHttpRequest();
+  x.open('POST',url('file',target(path)));
+  x.setRequestHeader('X-AX-Drive','1');
+  x.upload.onprogress=e=>{
+   if(!e.lengthComputable||!e.total)return;
+   bar.value=Math.floor(e.loaded/e.total*100);
+   $('notice').textContent=label+' · '+(bar.value===100?tr('正在保存…',"Saving…"):bar.value+'%');
+  };
+  x.onload=()=>{
+   checkSession(x);
+   if(x.status===201)resolve();else reject(Error(x.responseText.trim()||tr('请刷新并核对上传结果',"Refresh to check the upload")));
+  };
+  x.onerror=x.onabort=()=>reject(Error(tr('连接中断，请刷新并核对上传结果',"Connection lost. Refresh to check the upload")));
+  x.send(f);
+ });
+}
+function selectFiles(picker,tree){
+ const files=Array.from(picker.files);
+ picker.value='';
+ if(!tree&&!files.length)return;
+ task(async()=>{
+  const data=await listing(cwd);
+  const {dirs,jobs,skipped,total}=planUpload(files,tree,cwd,new Set(data.items.map(f=>f.name)));
+  if(total>(data.free-1024)*1048576)throw Error(tr('空间不足，需保留 1 GiB',"Insufficient space. Keep 1 GiB free."));
+  let done=0,current='';
+  try{
+   for(const dir of dirs){
+    current=dir;
+    $('notice').textContent=tr('创建目录 · ',"Creating folder · ")+dir;
+    await post(url('folder',target(dir)));
+   }
+   for(const {file,path} of jobs){
+    current=path;
+    await upload(file,path,(done+1)+' / '+jobs.length+' · '+path);
+    done++;
+   }
+  }catch(e){
+   await load(cwd).catch(()=>{});
+   throw Error(tr('已完成 ',"Completed ")+done+' / '+jobs.length+tr('。在「',". Stopped at “")+current+tr('」处停止，',"”. ")+e.message);
+  }
+  $('search').value='';
+  await load(cwd);
+  $('notice').textContent=tr('已上传 ',"Uploaded ")+done+(english&&done===1?' file':tr(' 个文件'," files"))+(skipped?tr('，跳过 ',", skipped ")+skipped+(english&&skipped===1?' hidden file':tr(' 个隐藏文件'," hidden files")):'');
+ });
+}
+$('file').onchange=()=>selectFiles($('file'),false);
+$('tree').onchange=()=>selectFiles($('tree'),true);
+task(()=>load([]));
+</script>
+</body>
+</html>

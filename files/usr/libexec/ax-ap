@@ -1,0 +1,52 @@
+#!/bin/sh
+# Operate only on radios dedicated to the LAN AP. Skip shared or unknown interfaces.
+. /lib/functions.sh
+config_load wireless || exit 1
+mode="$1"
+case "$mode" in up|down) ;; *) exit 2;; esac
+failed=0
+dir=/tmp/axgate/ap-paused
+check_iface() {
+ local device disabled role net
+ config_get device "$1" device
+ [ "$device" = "$radio" ] || return 0
+ config_get_bool disabled "$1" disabled 0
+ [ "$disabled" = 0 ] || return 0
+ config_get role "$1" mode
+ config_get net "$1" network
+ if [ "$role" = ap ] && [ "$net" = lan ]; then ap=1; else other=1; fi
+}
+control_radio() {
+ local radio="$1" ap=0 other=0 disabled marker status
+ case "$radio" in radio[0-9]|radio[0-9][0-9]) ;; *) return 0;; esac
+ marker="$dir/$radio"
+ config_get_bool disabled "$radio" disabled 0
+ config_foreach check_iface wifi-iface
+ if [ "$ap:$other:$disabled" != "1:0:0" ]; then
+  rm -f "$marker"
+  return 0
+ fi
+ if [ "$mode" = up ]; then
+  [ -e "$marker" ] || return 0
+  if ubus call network.wireless up "{\"device\":\"$radio\"}"; then
+   rm -f "$marker" || failed=1
+  else
+   failed=1
+  fi
+ else
+  status="$(ubus call network.wireless status | jsonfilter -e "@.$radio.up")"
+  if [ "$status" = true ]; then
+   # Never stop a radio unless we can record that we must bring it back.
+   if mkdir -p "$dir" && touch "$marker"; then
+    ubus call network.wireless down "{\"device\":\"$radio\"}" || failed=1
+   else
+    failed=1
+   fi
+  elif [ "$status" != false ]; then
+   failed=1
+  fi
+ fi
+}
+config_foreach control_radio wifi-device
+rmdir "$dir" 2>/dev/null || true
+exit "$failed"

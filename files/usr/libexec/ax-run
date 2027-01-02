@@ -1,0 +1,74 @@
+#!/bin/sh
+# Set limits on this procd instance before exec. Never move tasks or impose
+# limits on parent cgroups, the LAN stack, DNS or the management plane.
+umask 077
+case "$1" in
+ proxy)
+  service=axgate
+  echo 500 >/proc/self/oom_score_adj
+  # S18 installs the capture guard before netifd starts. Wait only in
+  # procd's child, never in the boot script. A missing loopback address
+  # can leave a live process with neither DNS nor TProxy sockets.
+  left=30
+  until ip -o -4 addr show dev lo | grep -q ' inet 127\.0\.0\.1/' &&
+        ip -4 route show table 180 2>/dev/null | grep -q '^local default dev lo '; do
+   if [ "$left" -le 0 ]; then
+    logger -p user.warn -t axgate 'Loopback or table 180 is not ready; deferring to procd'
+    exit 1
+   fi
+   left=$((left - 1))
+   sleep 1
+  done
+  case "$GOMEMLIMIT" in
+   96MiB) high=160; max=224;;
+   *) high=96; max=144;;
+  esac
+  set -- /usr/bin/mihomo -d /tmp/axgate
+  ;;
+ drive)
+  service=axdrive
+  high=32; max=64
+  set -- /usr/libexec/axctl drive
+  ;;
+ *) exit 2;;
+esac
+
+root=/sys/fs/cgroup
+group="$root/services/$service/instance1"
+controller() {
+ local current parent
+ read -r current < /proc/self/cgroup || return 1
+ [ "$current" = "0::/services/$service/instance1" ] || return 1
+ for parent in "$root" "$root/services" "$root/services/$service"; do
+  grep -qw "$1" "$parent/cgroup.controllers" || return 1
+  grep -qw "$1" "$parent/cgroup.subtree_control" ||
+   echo "+$1" >"$parent/cgroup.subtree_control" || return 1
+ done
+}
+
+memory_budget() {
+ controller memory || return 1
+ echo "$((high * 1048576))" >"$group/memory.high" || return 1
+ echo "$((max * 1048576))" >"$group/memory.max" || return 1
+}
+
+drive_io_budget() {
+ local part disk
+ # io.max takes the whole device, not the mounted partition. Match the
+ # actual device number through sysfs. axctl independently checks volume safety.
+ part=$(awk '$4 == "/" && $5 == "/mnt/axdata" && $(NF-2) == "ext4" &&
+             $(NF-1) ~ /^\/dev\/mmcblk[0-9]+p[0-9]+$/ {print $3}' /proc/self/mountinfo)
+ [ -f "/sys/dev/block/$part/partition" ] || return 1
+ read -r disk <"/sys/dev/block/$part/../dev" || return 1
+ controller io || return 1
+ # Leave 25% headroom above the 4 MiB/s application pacing for readahead
+ # and writeback. Only this instance is throttled on the shared eMMC.
+ echo "$disk rbps=5242880 wbps=5242880" >"$group/io.max" || return 1
+}
+
+# Retain runtime limits and OOM preferences on systems without a controller.
+memory_budget 2>/dev/null || logger -p user.warn -t "$service" 'No full cgroup memory budget; check ax-report'
+if [ "$service" = axdrive ]; then
+ drive_io_budget 2>/dev/null || logger -p user.warn -t "$service" 'No block I/O budget; using application pacing only'
+fi
+exec "$@"

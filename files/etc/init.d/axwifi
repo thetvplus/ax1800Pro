@@ -1,0 +1,7 @@
+#!/bin/sh /etc/rc.common
+START=95
+
+# Give ath11k time to finish, but never hold the boot sequence waiting for a radio.
+boot() {
+ [ -s /etc/ax-first ] && /usr/libexec/ax-first </dev/null >/dev/null 2>&1 &
+}
